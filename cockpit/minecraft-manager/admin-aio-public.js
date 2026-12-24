@@ -45,6 +45,7 @@
    $('aio-rank-save').disabled = true; $('aio-tab-order').disabled = true;
    $('aio-tab-save').disabled = true; $('aio-tab-order').value = '';
    show('aio-status', 'Select a server in Overview, then load its configuration.');
+   show('aio-network','Public IP not requested.');
    show('aio-ranks', 'Load server first. Ranks are never copied from another server.');
    show('aio-profiles','No player search yet.');
    show('aio-nova-events','No NovaAC events loaded.');
@@ -79,6 +80,9 @@
    if (server !== loadedServer) throw Error('Load the selected server first.');
    return server;
  };
+ $('aio-public-ip').addEventListener('click',async()=>{
+   await run('aio-network',async()=>call('public-ip',requireServer()));
+ });
  $('aio-player-search').addEventListener('click',async()=>{
    const server=requireServer();
    await run('aio-profiles',async()=>{
