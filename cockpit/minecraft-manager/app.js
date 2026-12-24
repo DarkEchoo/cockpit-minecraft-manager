@@ -35,9 +35,17 @@ async function refresh() {
   $('server').replaceChildren();
   for(const s of data){const opt=document.createElement('option');opt.value=s.id;opt.textContent=`${s.label} (${s.state})`; $('server').append(opt);}
   if(data.some(x=>x.id===previous))$('server').value=previous;
+  if(!data.length){const empty=document.createElement('option');empty.value='';empty.textContent='No servers yet — open Create server';$('server').append(empty);}
   display(); syncBrandingTargets(); await logs(); await loadPlayerActivity(); await loadFiles();
 }
-function display(){const s=servers.find(x=>x.id===selection());if(!s)return;
+function display(){const s=servers.find(x=>x.id===selection());if(!s){
+ $('info').textContent='No Minecraft servers configured. Open the Create server tab to set up your first Vanilla, Paper, Purpur or Spigot server.';
+ for(const name of ['start','stop','restart','switch','send','enable-rcon','backup']){const element=$(name);if(element)element.disabled=true;}
+ if($('command'))$('command').disabled=true;
+ if($('rcon-status'))$('rcon-status').textContent='Create a server to configure RCON.';
+ if($('logs'))$('logs').textContent='No Minecraft server selected.';
+ return;
+}
  $('info').textContent=`Service: ${s.unit} | Status: ${s.state} | Port: ${s.port} | Directory: ${s.path}`;
  $('send').disabled=!s.rcon || s.state!=='active';$('command').disabled=!s.rcon || s.state!=='active';
  $('enable-rcon').disabled=s.id==='neoforge'||s.rcon||s.state==='active';
