@@ -54,6 +54,7 @@ if [[ -d /etc/cockpit-minecraft ]]; then
   [[ -z "$(find /etc/cockpit-minecraft -mindepth 1 -maxdepth 1 -print -quit)" ]] || die "Existing /etc/cockpit-minecraft configuration detected."
 fi
 for p in "$ROOT"/backend/*; do
+  [[ "${p##*/}" == __pycache__ && -d "$p" && ! -L "$p" ]] && continue
   [[ -f "$p" && ! -L "$p" ]] || die "Unexpected helper entry: $p"
   [[ ! -e "$HELPERS/${p##*/}" && ! -L "$HELPERS/${p##*/}" ]] || die "Helper name already in use: ${p##*/}"
 done
@@ -76,6 +77,7 @@ while IFS= read -r -d '' p; do
   install -o root -g root -m 0644 "$p" "$FRONT/${p##*/}"
 done < <(find "$ROOT/cockpit/minecraft-manager" -maxdepth 1 -type f -print0)
 for p in "$ROOT"/backend/*; do
+  [[ "${p##*/}" == __pycache__ && -d "$p" && ! -L "$p" ]] && continue
   install -o root -g root -m 0755 "$p" "$HELPERS/${p##*/}"
 done
 umask 027
