@@ -24,7 +24,7 @@ Status: source-level review and CI only. This is **not** an independent security
 
 ## Remaining blockers before a production-marketed release
 
-1. Select a distribution license (owner decision). The current public repository has no LICENSE.
+1. Completed: the owner selected MIT for original project code. See the root LICENSE. Third-party components and artwork retain their own terms.
 2. Independent review of the privileged helper, including TOCTOU and filesystem race conditions, systemd and Restic permissions, RCON audit integrity, and downloaded artifacts.
 3. Test TAB, EssentialsX, LuckPerms bridge, and NovaAC against supported Paper/Purpur versions using disposable worlds.
 4. Run a **full Restic restore drill** and test a JAR rollback with deliberately interrupted downloads, incomplete backups, and disk errors.
@@ -36,3 +36,7 @@ Status: source-level review and CI only. This is **not** an independent security
 ## Safe release behavior
 
 Do not merge source as a production-certified release or publish a one-line unattended root installer until the above gates are addressed. Keep review changes on a pull request. Core source validation, clean-host installation, and mock unit tests are useful but cannot substitute for an independent security assessment.
+
+## Verified CI evidence (2026-12-24)
+
+[Run 51630965363](https://github.com/DarkEchoo/cockpit-minecraft-manager/actions/runs/51630965363) passed source validation, portable AIO tests, optional bridge compilation, clean Ubuntu installation, real Vanilla create/start/RCON/stop, and exact-baseline upgrade/rollback. This evidence applies to commit `ac1832095568cccde187412cf386e58506f4dd65`, before documentation and license changes. It does not establish live optional-plugin compatibility or full Restic restore safety.
