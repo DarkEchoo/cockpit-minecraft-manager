@@ -61,9 +61,9 @@ jobs:
           sudo bash install.sh --apply
           test -f /usr/local/share/cockpit/minecraft-manager/manifest.json
           test -x /usr/local/libexec/cockpit-minecraft-helper
-          test "$(stat -c '%a' /etc/cockpit-minecraft/servers.json)" = 640
-          test "$(stat -c '%U' /opt/minecraft/managed)" = minecraft
-          python3 - <<'PY'
+          test "$(sudo stat -c '%a' /etc/cockpit-minecraft/servers.json)" = 640
+          test "$(sudo stat -c '%U' /opt/minecraft/managed)" = minecraft
+          sudo python3 - <<'PY'
           import json
           with open('/etc/cockpit-minecraft/servers.json') as stream:
               assert json.load(stream)=={}, 'New host must have an empty registry'
