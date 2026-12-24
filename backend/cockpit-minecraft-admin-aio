@@ -139,11 +139,13 @@ def history(server, query='', kind='all'):
 def rank_bridge_snapshot(root):
     # LuckPerms' internal H2 database is not opened while Minecraft runs.
     # No rank is invented for a server without its own installed bridge.
-    for name in ('luckperms-snapshot.json', 'luckperms-bridge.json'):
+    for name in ('CockpitLuckPermsBridge/snapshot.json',):
         p = plugin_path(root, name)
         if p.is_file() and not p.is_symlink() and p.stat().st_size < 1000000:
             try:
                 j = json.loads(p.read_text())
+                if j.get('schema') != 1:
+                    continue
                 groups = j.get('groups', [])
                 if not isinstance(groups, list):
                     continue
