@@ -30,7 +30,6 @@ VERSION = re.compile(r'^[0-9][A-Za-z0-9_.-]{0,29}$')
 def core_module():
     if not CORE.is_file() or CORE.is_symlink():
         raise ValueError('Minecraft Manager backend missing or symlinked')
-    spec = importlib.util.spec_from_file_location('portable_core', ROOT / 'mc_portable_core.py')
     # The existing helper's filename has a dash, so load source explicitly.
     from importlib.machinery import SourceFileLoader
     loader = SourceFileLoader('portable_core', str(CORE))
@@ -417,7 +416,7 @@ def main(args):
     if op == 'overview' and not rest:
         return server_status(core, server, root, data)
     if op == 'history' and len(rest) <= 2:
-        return history(server, *(rest + ['all'])[0:2])
+        return history(server, rest[0] if rest else '', rest[1] if len(rest) > 1 else 'all')
     if op == 'profiles' and len(rest) <= 1:
         return profiles(root, server, rest[0] if rest else '')
     if op == 'plugins' and not rest:
