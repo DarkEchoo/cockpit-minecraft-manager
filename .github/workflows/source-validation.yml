@@ -119,3 +119,29 @@ jobs:
           assert set(registry)=={'family-smoke'},registry
           assert registry['family-smoke']['port']==25565,registry
           PY
+      - name: Start Minecraft, run local RCON and stop cleanly
+        timeout-minutes: 5
+        run: |
+          sudo systemctl start mc-managed-family-smoke.service
+          ready=0
+          for attempt in $(seq 1 60); do
+            if sudo journalctl -u mc-managed-family-smoke.service --no-pager -n 100 | grep -Eq 'Done \([0-9.]+s\)!|Done \('; then
+              ready=1; break
+            fi
+            if ! systemctl is-active --quiet mc-managed-family-smoke.service; then
+              sudo journalctl -u mc-managed-family-smoke.service --no-pager -n 100
+              exit 1
+            fi
+            sleep 2
+          done
+          test "$ready" = 1
+          python3 - <<'PY'
+          import json,subprocess
+          raw=subprocess.check_output(['sudo','/usr/local/libexec/cockpit-minecraft-helper','command','family-smoke','list'],text=True,timeout=30)
+          obj=json.loads(raw)
+          assert obj['ok'],obj
+          assert isinstance(obj['data'],str),obj
+          print('RCON success:',obj['data'])
+          PY
+          sudo systemctl stop mc-managed-family-smoke.service
+          test "$(systemctl is-active mc-managed-family-smoke.service 2>/dev/null || :)" = inactive
