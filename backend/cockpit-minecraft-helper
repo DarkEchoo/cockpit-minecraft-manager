@@ -169,6 +169,7 @@ def do_create(name,version,port_s,server_type='vanilla',directory=''):
     if server_type not in ('vanilla','spigot','paper','purpur'):raise ValueError('Unsupported type')
     if server_type=='spigot':return do_create_spigot(name,version,port_s,directory)
     if server_type in ('paper','purpur'):return do_create_jar_distribution(name,version,port_s,server_type,directory)
+    require_rcon_firewall()  # reject unsafe hosts before downloads or registry updates
     if not re.fullmatch(r'[a-z][a-z0-9-]{1,34}',name):raise ValueError('Use lowercase letters/numbers/dashes; start with a letter')
     if name=='neoforge' or name in registry():raise ValueError('Name already used')
     port=int(port_s)
@@ -285,6 +286,7 @@ def do_create_jar_distribution(name,version,port_s,kind,directory=''):
     """Create a new Paper/Purpur instance. Never run a third-party jar as root."""
     if kind not in ('paper','purpur'):raise ValueError('Invalid distribution')
     if not re.fullmatch(r'[a-z][a-z0-9-]{1,34}',name) or name=='neoforge' or name in registry():raise ValueError('Invalid or existing server name')
+    require_rcon_firewall()  # reject unsafe hosts before downloads or registry updates
     # Validate the release before making filesystem changes.
     url,checksum=distribution_release(kind,version)
     used={25565,25575,*[int(x['port']) for x in registry().values()]}
@@ -404,6 +406,7 @@ def do_create_spigot(name,version,port_s,directory=''):
     if name=='neoforge' or name in registry():raise ValueError('Name already used')
     # Only choose official Minecraft release identifiers; BuildTools might not support a new release yet.
     if version not in minecraft_versions():raise ValueError('Choose an official release from the version picker')
+    require_rcon_firewall()  # reject unsafe hosts before BuildTools or filesystem changes
     if shutil.which('git') is None or shutil.which('java') is None:raise RuntimeError('Install git and a compatible JDK first')
     port=int(port_s)
     used={25565,25575,*[s['port'] for s in registry().values()]}
@@ -519,11 +522,16 @@ def reserve_rcon_port(server_id):
         return n
     raise RuntimeError('No free RCON port in 25576-25649')
 
-def protect_rcon_port(port):
-    if not shutil.which('ufw'):raise RuntimeError('UFW is required to protect managed RCON ports')
+def require_rcon_firewall():
+    """Fail before creating server files when RCON firewall protection is absent."""
+    if not shutil.which('ufw'):
+        raise RuntimeError('Install and safely configure UFW before creating a Minecraft server; no server files were created')
     status=run(['ufw','status'],timeout=15)
     if not status.startswith('Status: active'):
-        raise RuntimeError('UFW is not active; refusing to enable network-listening RCON')
+        raise RuntimeError('UFW must be active before creating a Minecraft server; allow your SSH/Cockpit ports before enabling it')
+
+def protect_rcon_port(port):
+    require_rcon_firewall()
     # Add a deny before loopback allow: fail closed even if the next call fails.
     run(['ufw','--force','insert','1','deny','in','to','any','port',str(port),'proto','tcp'],timeout=30)
     run(['ufw','--force','insert','1','allow','in','on','lo','to','any','port',str(port),'proto','tcp'],timeout=30)
