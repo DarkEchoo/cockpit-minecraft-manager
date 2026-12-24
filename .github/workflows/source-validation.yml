@@ -84,3 +84,31 @@ jobs:
           fi
           grep -q "Existing installation/configuration detected" /tmp/second-install.out
           test ! -e /etc/systemd/system/mc-managed-.service
+      - name: Create an isolated Vanilla server from official metadata
+        timeout-minutes: 5
+        run: |
+          python3 - <<'PY'
+          import json,subprocess
+          helper=['sudo','/usr/local/libexec/cockpit-minecraft-helper']
+          raw=subprocess.check_output(helper+['versions'],text=True)
+          obj=json.loads(raw)
+          assert obj['ok'] and obj['data'], obj
+          version=obj['data'][0]
+          print('Testing official Minecraft release:',version)
+          raw=subprocess.check_output(helper+['create','family-smoke',version,'25601','vanilla'],text=True,timeout=240)
+          obj=json.loads(raw)
+          assert obj['ok'], obj
+          print(obj['data'])
+          PY
+          test -s /opt/minecraft/managed/family-smoke/server.jar
+          test -f /opt/minecraft/managed/family-smoke/server.properties
+          test -f /etc/systemd/system/mc-managed-family-smoke.service
+          test "$(sudo stat -c '%U' /opt/minecraft/managed/family-smoke/server.jar)" = minecraft
+          test "$(systemctl is-enabled mc-managed-family-smoke.service 2>/dev/null || :)" = disabled
+          sudo python3 - <<'PY'
+          import json
+          with open('/etc/cockpit-minecraft/servers.json') as f:
+              registry=json.load(f)
+          assert set(registry)=={'family-smoke'},registry
+          assert registry['family-smoke']['port']==25601,registry
+          PY
