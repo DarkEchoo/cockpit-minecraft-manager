@@ -102,7 +102,7 @@ jobs:
           assert obj['ok'] and obj['data'], obj
           version=obj['data'][0]
           print('Testing official Minecraft release:',version)
-          raw=subprocess.check_output(helper+['create','family-smoke',version,'25601','vanilla'],text=True,timeout=240)
+          raw=subprocess.check_output(helper+['create','family-smoke',version,'0','vanilla'],text=True,timeout=240)
           obj=json.loads(raw)
           assert obj['ok'], obj
           print(obj['data'])
@@ -117,5 +117,5 @@ jobs:
           with open('/etc/cockpit-minecraft/servers.json') as f:
               registry=json.load(f)
           assert set(registry)=={'family-smoke'},registry
-          assert registry['family-smoke']['port']==25601,registry
+          assert registry['family-smoke']['port']==25565,registry
           PY
