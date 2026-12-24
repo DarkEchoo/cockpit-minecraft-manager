@@ -39,6 +39,27 @@ Each installation has its own empty server registry. They can configure independ
 
 The old interface includes legacy NeoForge controls and other host-specific integration points; some may appear even when the matching host service is absent. Do not use those features until the dependency checks and portable backend have been completed.
 
+## Firewall and local RCON (required before creating servers)
+
+Minecraft Manager enables local RCON for managed instances and **requires UFW to be active** before it will create a server. That safety rule prevents unintentionally exposing an administrative RCON port. The installer itself does not enable or modify UFW, since doing so without knowing your SSH port could lock you out of your machine.
+
+First, identify how you connect to this machine. **If SSH uses a nonstandard port, permit that exact port instead of assuming 22.** On Ubuntu, after deciding which ports you actually need:
+
+```bash
+sudo apt install ufw
+sudo ufw allow 22/tcp         # Only if your SSH service uses port 22
+sudo ufw allow 9090/tcp       # Cockpit; restrict this to trusted LAN/VPN addresses in production
+sudo ufw allow 25565/tcp      # Minecraft default port, if you intend to host on it
+sudo ufw status verbose
+# Review the rules and SSH port carefully before enabling UFW
+sudo ufw enable
+sudo ufw status verbose
+```
+
+Never publish Cockpit (9090) or RCON (normally allocated from 25576 to 25649) directly to the public internet. The server creation helper adds an explicit UFW deny rule for each RCON port, with loopback access allowed. A new server is left stopped and disabled by default.
+
+After UFW is active, use **Create server** in Cockpit, accept the Minecraft EULA if you agree, choose a supported server release and unique name, then start the new service. The admin console uses a bundled local RCON client; you don't need to download a third-party `rconclt` binary for managed instances.
+
 ## Backups and networking
 
 Backups are **not** automatically configured. Set up a separate Restic repository and its password file for each host; never commit passwords or backup data. Test restoring a disposable world before trusting recovery.
