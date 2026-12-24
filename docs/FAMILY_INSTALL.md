@@ -18,6 +18,8 @@ sudo apt install cockpit python3 git default-jre-headless
 sudo systemctl enable --now cockpit.socket
 git clone https://github.com/DarkEchoo/cockpit-minecraft-manager.git
 cd cockpit-minecraft-manager
+git fetch origin feature/portable-bootstrap-2026
+git switch feature/portable-bootstrap-2026
 bash install.sh --check
 ```
 
