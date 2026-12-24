@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""Optional portable Cockpit admin AIO helper.
+
+All operations are scoped to the managed-server registry.  The helper is
+executed through Cockpit's privileged bridge, not exposed as an HTTP service.
+Treat command responses as *attempted*, never proof of an applied punishment.
+"""
+import datetime as dt
+import fcntl
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import urllib.request
+import uuid
+import zipfile
+
+ROOT = Path('/usr/local/libexec')
+CORE = ROOT / 'cockpit-minecraft-helper'
+AUDIT = Path('/var/lib/cockpit-minecraft-admin-aio/audit.jsonl')
+NAME = re.compile(r'^[A-Za-z0-9_]{3,16}$')
+GROUP = re.compile(r'^[A-Za-z0-9_-]{1,48}$')
+VERSION = re.compile(r'^[0-9][A-Za-z0-9_.-]{0,29}$')
+
+
+def core_module():
+    if not CORE.is_file() or CORE.is_symlink():
+        raise ValueError('Minecraft Manager backend missing or symlinked')
+    spec = importlib.util.spec_from_file_location('portable_core', ROOT / 'mc_portable_core.py')
+    # The existing helper's filename has a dash, so load source explicitly.
+    from importlib.machinery import SourceFileLoader
+    loader = SourceFileLoader('portable_core', str(CORE))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def selected(core, server_id):
+    if not GROUP.fullmatch(server_id or '') or server_id == 'neoforge':
+        raise ValueError('Select a managed Minecraft server')
+    data = core.registry().get(server_id)
+    if not isinstance(data, dict):
+        raise ValueError('Server not found')
+    root = Path(data['path'])
+    if root.is_symlink() or not root.is_dir() or not root.is_absolute():
+        raise ValueError('Unsafe or unavailable server directory')
+    core.service_name(server_id)
+    return root, data
+
+
+def plugin_path(root, rel):
+    path = root / 'plugins' / rel
+    if any(p.is_symlink() for p in (root / 'plugins', path)):
+        raise ValueError('Plugin data contains symlinks')
+    return path
+
+
+def cached_users(root):
+    p = root / 'usercache.json'
+    if p.is_symlink() or not p.is_file() or p.stat().st_size > 4000000:
+        return []
+    try:
+        data = json.loads(p.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    users = []
+    for row in data[:10000] if isinstance(data, list) else []:
+        if not isinstance(row, dict):
+            continue
+        name, identity = row.get('name'), row.get('uuid')
+        try:
+            if not isinstance(name, str) or not NAME.fullmatch(name):
+                continue
+            identity = str(uuid.UUID(str(identity)))
+        except ValueError:
+            continue
+        users.append({'name': name, 'uuid': identity})
+    return users
+
+
+def audit_entry(server, action, player, status, detail='', identity=None):
+    AUDIT.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(AUDIT.parent, 0o700)
+    record = {'timestamp_utc': dt.datetime.now(dt.timezone.utc).isoformat(),
+              'server': server, 'action': action, 'player': player,
+              'status': status, 'detail': str(detail)[:250],
+              'uuid': identity if identity else None}
+    flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND | getattr(os, 'O_NOFOLLOW', 0)
+    fd = os.open(AUDIT, flags, 0o600)
+    try:
+        with os.fdopen(fd, 'a', encoding='utf-8') as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            f.write(json.dumps(record, ensure_ascii=True) + '\n')
+            f.flush()
+            os.fsync(f.fileno())
+    finally:
+        pass
+    return record
+
+
+def history(server, query='', kind='all'):
+    if not isinstance(query, str) or len(query) > 64:
+        raise ValueError('Invalid search text')
+    if not isinstance(kind, str) or len(kind) > 32:
+        raise ValueError('Invalid action filter')
+    records = []
+    if AUDIT.exists():
+        if AUDIT.is_symlink():
+            raise ValueError('Audit path is symlinked')
+        # Bound file read to last 8 MiB. Count represents scanned records only.
+        with AUDIT.open('rb') as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 8 * 1024 * 1024))
+            raw = f.read(8 * 1024 * 1024)
+        if size > 8 * 1024 * 1024:
+            raw = raw.partition(b'\n')[2]
+        for line in raw.splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict) or row.get('server') != server:
+                continue
+            if query.casefold() not in str(row.get('player', '')).casefold():
+                continue
+            if kind != 'all' and row.get('action') != kind:
+                continue
+            records.append(row)
+    return {'entries': records[-250:][::-1], 'matched_in_scan': len(records),
+            'truncated': len(records) > 250 or (AUDIT.exists() and AUDIT.stat().st_size > 8 * 1024 * 1024),
+            'scope': 'Cockpit AIO audit only; external plugin punishments are not automatically imported.'}
+
+
+def rank_bridge_snapshot(root):
+    # LuckPerms' internal H2 database is not opened while Minecraft runs.
+    # No rank is invented for a server without its own installed bridge.
+    for name in ('luckperms-snapshot.json', 'luckperms-bridge.json'):
+        p = plugin_path(root, name)
+        if p.is_file() and not p.is_symlink() and p.stat().st_size < 1000000:
+            try:
+                j = json.loads(p.read_text())
+                groups = j.get('groups', [])
+                if not isinstance(groups, list):
+                    continue
+                out = []
+                for item in groups:
+                    if not isinstance(item, dict):
+                        continue
+                    label = item.get('name') or item.get('id')
+                    if isinstance(label, str) and GROUP.fullmatch(label):
+                        weight = item.get('weight')
+                        out.append({'name': label, 'weight': weight if type(weight) is int else None})
+                if out:
+                    return out
+            except (ValueError, OSError):
+                pass
+    return []
+
+
+def tab_path(root):
+    p = plugin_path(root, 'TAB/config.yml')
+    if p.is_symlink() or not p.is_file() or p.stat().st_size > 500000:
+        raise ValueError('Selected server has no readable TAB configuration')
+    return p
+
+
+def tab_order(root):
+    s = tab_path(root).read_text(encoding='utf-8')
+    matches = list(re.finditer(r'(?m)^(?P<indent>[ \t]*)-[ \t]*["\x27]?GROUPS:(?P<names>[A-Za-z0-9_,|]+)["\x27]?[ \t]*$', s))
+    if len(matches) != 1:
+        raise ValueError('TAB must have exactly one simple GROUPS sorting rule')
+    return matches[0].group('names').replace('|', ',').split(',')
+
+
+def rank_config(root):
+    groups = rank_bridge_snapshot(root)
+    result = {'groups': groups, 'luckperms_available': bool(groups),
+              'tab_available': False, 'tab_order': [], 'notes': []}
+    if not groups:
+        result['notes'].append('Install/configure the read-only LuckPerms snapshot bridge for this server; never borrow ranks from another server.')
+    try:
+        result['tab_order'] = tab_order(root)
+        result['tab_available'] = True
+    except (ValueError, OSError) as exc:
+        result['notes'].append('TAB: ' + str(exc))
+    return result
+
+
+def server_status(core, server, root, data):
+    return {'server': server, 'type': data.get('type'), 'minecraft_version': data.get('version'),
+            'state': core.state(core.service_name(server)),
+            'ranks': rank_config(root), 'has_essentials': plugin_path(root, 'Essentials').is_dir(),
+            'has_novaac': plugin_path(root, 'NovaAC').is_dir()}
+
+
+def perform_rcon(core, server, action, player, command, detail=''):
+    users = cached_users(Path(core.registry()[server]['path']))
+    identity = next((u['uuid'] for u in users if u['name'].casefold() == player.casefold()), None)
+    try:
+        reply = str(core.rcon_command(server, command))[:240]
+    except Exception as exc:
+        audit_entry(server, action, player, 'error', str(exc), identity)
+        raise
+    status = 'response-received' if reply else 'unconfirmed-empty-response'
+    record = audit_entry(server, action, player, status, detail + ' | ' + reply, identity)
+    return {'status': status, 'response': reply,
+            'audit': record, 'notice': 'RCON response is not independent verification of Minecraft/plugin state.'}
+
+
+def staff_command(core, server, root, operation, name, duration='', reason=''):
+    if not NAME.fullmatch(name or ''):
+        raise ValueError('Enter an exact Minecraft Java username')
+    if operation not in ('ban', 'pardon', 'kick', 'warn', 'tempban', 'tempmute', 'unmute'):
+        raise ValueError('Unsupported moderation operation')
+    if not isinstance(reason, str) or len(reason) > 110 or any(ord(c) < 32 or ord(c) == 127 for c in reason):
+        raise ValueError('Reason must be printable, at most 110 characters')
+    if operation in ('warn', 'tempban', 'tempmute', 'ban') and len(reason.strip()) < 3:
+        raise ValueError('Provide a reason of at least three characters')
+    if operation in ('tempban', 'tempmute'):
+        m = re.fullmatch(r'([1-9][0-9]{0,2})([mhd])', duration or '')
+        if not m or int(m.group(1)) * {'m':1,'h':60,'d':1440}[m.group(2)] > 43200:
+            raise ValueError('Duration format 30m, 2h, 1d; maximum 30 days')
+        if not plugin_path(root, 'Essentials').is_dir():
+            raise ValueError('Timed punishments require EssentialsX installed on this selected server')
+    if operation in ('tempban', 'tempmute', 'unmute') and not plugin_path(root, 'Essentials').is_dir():
+        raise ValueError('EssentialsX not found for selected server')
+    if operation == 'warn':
+        # Warn is a visible chat message and an audit entry, not an external warn-plugin record.
+        command = 'minecraft:tellraw ' + name + ' ' + json.dumps({'text':'[Staff Warning] '+reason,'color':'red'}, separators=(',', ':'))
+    elif operation == 'tempban':
+        command = 'essentials:tempban ' + name + ' ' + duration + ' ' + reason
+    elif operation == 'tempmute':
+        command = 'essentials:mute ' + name + ' ' + duration + ' ' + reason
+    elif operation == 'unmute':
+        command = 'essentials:unmute ' + name
+    else:
+        cmd = {'ban':'minecraft:ban', 'pardon':'minecraft:pardon', 'kick':'minecraft:kick'}[operation]
+        command = cmd + ' ' + name + (' ' + reason if reason else '')
+    if len(command) > 240:
+        raise ValueError('Command too long')
+    return perform_rcon(core, server, operation, name, command, duration + ' ' + reason)
+
+
+def rank_action(core, server, root, mode, subject, value):
+    config = rank_config(root)
+    names = {g['name'].casefold():g['name'] for g in config['groups']}
+    if not names:
+        raise ValueError('This server has no verified LuckPerms group snapshot')
+    if mode == 'assign':
+        if not NAME.fullmatch(subject or '') or str(value).casefold() not in names:
+            raise ValueError('Invalid player or unknown server rank')
+        command = 'lp user ' + subject + ' parent set ' + names[str(value).casefold()]
+    elif mode == 'weight':
+        if str(subject).casefold() not in names or not re.fullmatch(r'[0-9]{1,4}', str(value)):
+            raise ValueError('Unknown rank or invalid weight (0–9999)')
+        command = 'lp group ' + names[str(subject).casefold()] + ' setweight ' + str(int(value))
+    else:
+        raise ValueError('Unsupported rank operation')
+    return perform_rcon(core, server, 'rank-'+mode, subject, command, 'requested '+str(value))
+
+
+def save_tab(core, server, root, order):
+    if not isinstance(order, str) or len(order) > 1000:
+        raise ValueError('Invalid TAB rank order')
+    groups = [g.strip() for g in order.split(',')]
+    current = tab_order(root)
+    if not groups or len(groups) != len(set(groups)) or any(not GROUP.fullmatch(g) for g in groups):
+        raise ValueError('TAB groups must be unique valid names')
+    if set(groups) != set(current):
+        raise ValueError('TAB order must contain exactly the groups already configured on THIS server')
+    path = tab_path(root)
+    before = path.read_text(encoding='utf-8')
+    regex = r'(?m)^(?P<indent>[ \t]*)-[ \t]*["\x27]?GROUPS:(?P<names>[A-Za-z0-9_,|]+)["\x27]?[ \t]*$'
+    m = re.search(regex, before)
+    if not m:
+        raise ValueError('TAB sorting format changed')
+    after = before[:m.start()] + m.group('indent') + '- "GROUPS:' + ','.join(groups) + '"' + before[m.end():]
+    if before == after:
+        return {'status':'unchanged','order':groups}
+    stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%f')
+    backup = path.with_name('config.yml.cockpit-' + stamp + '.bak')
+    shutil.copy2(path, backup)
+    st = path.stat()
+    tmp = path.with_name('.config.yml.cockpit-' + stamp + '.tmp')
+    try:
+        tmp.write_text(after, encoding='utf-8')
+        os.chmod(tmp, st.st_mode & 0o777)
+        os.chown(tmp, st.st_uid, st.st_gid)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    audit_entry(server, 'tab-sort', '(server)', 'config-saved', ','.join(groups))
+    reload_status = 'not attempted (server offline)'
+    if core.state(core.service_name(server)) == 'active':
+        try:
+            reload_status = str(core.rcon_command(server, 'tab reload'))[:200] or 'unconfirmed'
+        except Exception as exc:
+            reload_status = 'failed: '+str(exc)[:160]
+    return {'status':'config-saved','order':groups,'backup':str(backup),'reload':reload_status}
+
+
+def novaac_events(root):
+    p = plugin_path(root, 'NovaAC')
+    if p.is_symlink() or not p.is_dir():
+        return {'installed':False,'events':[], 'note':'NovaAC not installed'}
+    events = []
+    for folder in (p, p/'logs', p/'violations', p/'history'):
+        if not folder.is_dir() or folder.is_symlink():
+            continue
+        for file in sorted(folder.iterdir(), key=lambda f:f.name)[:100]:
+            if file.is_symlink() or not file.is_file() or file.suffix.lower() not in ('.log','.txt'):
+                continue
+            if not any(t in file.name.lower() for t in ('violat','alert','detect','punish')):
+                continue
+            if file.stat().st_size > 16000000:
+                continue
+            with file.open('rb') as f:
+                f.seek(0, 2)
+                size = f.tell()
+                f.seek(max(0, size-65536))
+                raw = f.read(65536).decode('utf-8','replace')
+            for line in raw.splitlines()[-100:]:
+                if line.strip():
+                    events.append({'file':str(file.relative_to(p)), 'message':line.strip()[:500]})
+    return {'installed':True,'events':events[-500:], 'note':'Raw detections; not proof of cheating or confirmed punishment'}
+
+
+def plugin_report(root):
+    p = root/'plugins'
+    if p.is_symlink() or not p.is_dir():
+        return {'items':[], 'warnings':[]}
+    items, warnings, declared = [], [], {}
+    for jar in sorted(p.glob('*.jar'))[:250]:
+        if jar.is_symlink() or not jar.is_file() or jar.stat().st_size > 80000000:
+            continue
+        item = {'jar':jar.name, 'bytes':jar.stat().st_size, 'name':None, 'version':None, 'sha256':None}
+        digest = hashlib.sha256()
+        with jar.open('rb') as stream:
+            for part in iter(lambda:stream.read(1024*1024), b''):
+                digest.update(part)
+        item['sha256'] = digest.hexdigest()
+        try:
+            with zipfile.ZipFile(jar) as z:
+                for conf in ('plugin.yml','paper-plugin.yml'):
+                    if conf not in z.namelist() or z.getinfo(conf).file_size > 100000:
+                        continue
+                    raw = z.read(conf).decode('utf-8','replace')
+                    for key in ('name','version'):
+                        found = re.search(r'(?mi)^'+key+r':\s*["\x27]?([^\r\n"\x27]+)', raw)
+                        if found:
+                            item[key] = found.group(1).strip()[:100]
+                    break
+        except (ValueError, OSError, zipfile.BadZipFile):
+            warnings.append('Cannot read plugin manifest: '+jar.name)
+        if item['name']:
+            declared.setdefault(item['name'].casefold(), []).append(jar.name)
+        items.append(item)
+    for name, jars in declared.items():
+        if len(jars) > 1:
+            warnings.append('Duplicate plugin ID '+name+': '+', '.join(jars))
+    return {'items':items, 'warnings':warnings[:50],
+            'note':'Read-only metadata and duplicate checks; does not establish plugin compatibility.'}
+
+
+def profiles(root, server, query):
+    if not isinstance(query, str) or len(query) > 64:
+        raise ValueError('Invalid player query')
+    users = [u for u in cached_users(root) if query.casefold() in u['name'].casefold() or query.casefold() in u['uuid']]
+    actions = history(server, query)
+    return {'players':users[:100], 'audit':actions,
+            'identity_note':'UUIDs are from this server usercache. Past username-only records are NOT verified to belong to the same UUID.'}
+
+
+def update_readiness(data):
+    kind, version = data.get('type'), str(data.get('version',''))
+    result = {'kind':kind, 'minecraft_version':version, 'build':None,
+              'status':'No automatic updates enabled', 'manual_only':True}
+    if kind not in ('paper','purpur') or not VERSION.fullmatch(version):
+        return result
+    if kind == 'purpur':
+        url = 'https://api.purpurmc.org/v2/purpur/' + version
+        host = 'api.purpurmc.org'
+    else:
+        url = 'https://fill.papermc.io/v3/projects/paper/versions/' + version + '/builds'
+        host = 'fill.papermc.io'
+    req = urllib.request.Request(url, headers={'User-Agent':'CockpitMinecraftManager/portable','Accept':'application/json'})
+    from urllib.parse import urlparse
+    with urllib.request.urlopen(req, timeout=12) as response:
+        if urlparse(response.url).hostname != host:
+            raise ValueError('Unexpected metadata redirect')
+        raw = response.read(600001)
+    if len(raw) > 600000:
+        raise ValueError('Vendor metadata too large')
+    meta = json.loads(raw)
+    if kind == 'purpur':
+        result['build'] = str(meta.get('builds',{}).get('latest',''))[:32]
+    elif isinstance(meta, list):
+        stable = next((x for x in meta if isinstance(x,dict) and x.get('channel') == 'STABLE'), None)
+        if stable:
+            result['build'] = str(stable.get('id',''))[:32]
+    result['status'] = 'Vendor build found; stopped-server backup and reviewed JAR replacement required' if result['build'] else 'No supported build listed'
+    return result
+
+
+def main(args):
+    if len(args) < 2:
+        raise ValueError('Expected operation and server ID')
+    op, server, *rest = args
+    core = core_module()
+    root, data = selected(core, server)
+    if op == 'overview' and not rest:
+        return server_status(core, server, root, data)
+    if op == 'history' and len(rest) <= 2:
+        return history(server, *(rest + ['all'])[0:2])
+    if op == 'profiles' and len(rest) <= 1:
+        return profiles(root, server, rest[0] if rest else '')
+    if op == 'plugins' and not rest:
+        return plugin_report(root)
+    if op == 'novaac' and not rest:
+        return novaac_events(root)
+    if op == 'updates' and not rest:
+        return update_readiness(data)
+    if op == 'moderate' and 2 <= len(rest) <= 4:
+        return staff_command(core, server, root, *(rest + ['','',''])[:4])
+    if op == 'rank' and len(rest) == 3:
+        return rank_action(core, server, root, *rest)
+    if op == 'tab-save' and len(rest) == 1:
+        return save_tab(core, server, root, rest[0])
+    raise ValueError('Invalid operation or argument count')
+
+
+if __name__ == '__main__':
+    try:
+        if os.geteuid() != 0:
+            raise PermissionError('Cockpit administrator access required')
+        print(json.dumps({'ok':True, 'data':main(sys.argv[1:])}))
+    except Exception as exc:
+        print(json.dumps({'ok':False,'error':str(exc)[:500]}))
