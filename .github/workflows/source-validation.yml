@@ -50,7 +50,14 @@ jobs:
       - name: Install OS prerequisites on ephemeral runner
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cockpit python3 default-jre-headless
+          sudo apt-get install -y --no-install-recommends cockpit python3 default-jre-headless ufw
+      - name: Prepare firewall on disposable runner only
+        run: |
+          sudo ufw allow 22/tcp
+          sudo ufw --force enable
+          sudo ufw status | grep -q '^Status: active'
+      - name: Test bundled RCON protocol
+        run: python3 tests/test_rcon.py
       - name: Check without mutations
         run: |
           bash install.sh --check
