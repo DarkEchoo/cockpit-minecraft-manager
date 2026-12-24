@@ -49,6 +49,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install OS prerequisites on ephemeral runner
         run: |
           sudo apt-get update -qq
@@ -150,3 +152,21 @@ jobs:
           PY
           sudo systemctl stop mc-managed-family-smoke.service
           test "$(systemctl is-active mc-managed-family-smoke.service 2>/dev/null || :)" = inactive
+
+      - name: Test exact-baseline AIO upgrade and rollback on disposable host
+        run: |
+          BASE=4c09d0cc67249aaf1478d76658c551bd95443771
+          git show "$BASE:cockpit/minecraft-manager/index.html" > /tmp/mc-baseline-index.html
+          sudo install -o root -g root -m 0644 /tmp/mc-baseline-index.html /usr/local/share/cockpit/minecraft-manager/index.html
+          sudo rm -f /usr/local/share/cockpit/minecraft-manager/admin-aio-public.js
+          sudo rm -f /usr/local/share/cockpit/minecraft-manager/minecraft-ambient-theme.css
+          sudo rm -f /usr/local/libexec/cockpit-minecraft-admin-aio
+          bash upgrade-aio.sh --check
+          sudo bash upgrade-aio.sh --apply
+          test -f /usr/local/share/cockpit/minecraft-manager/admin-aio-public.js
+          test -x /usr/local/libexec/cockpit-minecraft-admin-aio
+          LATEST=$(sudo find /var/backups -maxdepth 1 -type d -name 'cockpit-admin-aio-*' -print | sort | tail -1)
+          test -n "$LATEST"
+          sudo bash upgrade-aio.sh --rollback "$LATEST"
+          cmp -s /tmp/mc-baseline-index.html /usr/local/share/cockpit/minecraft-manager/index.html
+          test ! -e /usr/local/libexec/cockpit-minecraft-admin-aio
