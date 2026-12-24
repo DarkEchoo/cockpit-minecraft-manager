@@ -23,13 +23,27 @@ def registry():
     if not isinstance(data,dict):raise ValueError('Corrupt registry')
     return data
 
+def legacy_neoforge_available():
+    """Only expose a legacy locally-installed server if its unit and directory exist."""
+    if not MINECRAFT.is_dir():return False
+    try:
+        return run(['systemctl','show','minecraft-26.service','--property=LoadState','--value'],check=False,timeout=8).strip()=='loaded'
+    except (OSError,subprocess.TimeoutExpired):return False
+
+def known_server_ids():
+    return (['neoforge'] if legacy_neoforge_available() else [])+sorted(registry())
+
 def service_name(id):
-    if id=='neoforge':return 'minecraft-26.service'
+    if id=='neoforge':
+        if not legacy_neoforge_available():raise ValueError('Legacy NeoForge service is not installed on this host')
+        return 'minecraft-26.service'
     if not re.fullmatch(r'[a-z][a-z0-9-]{1,34}',id) or id not in registry():raise ValueError('Unknown server')
     return 'mc-managed-'+id+'.service'
 
 def info(id):
-    if id=='neoforge':return {'id':'neoforge','label':'NeoForge 26.2 (existing)','unit':'minecraft-26.service','path':str(MINECRAFT),'port':25565}
+    if id=='neoforge':
+        service_name(id)
+        return {'id':'neoforge','label':'NeoForge 26.2 (existing)','unit':'minecraft-26.service','path':str(MINECRAFT),'port':25565}
     db=registry();s=db.get(id)
     if not s:raise ValueError('Unknown server')
     return {'id':id,'label':s.get('type','vanilla').capitalize()+' '+s['version']+' — '+id,'unit':service_name(id),'path':s['path'],'port':s['port'],'build':s.get('build','ready')}
@@ -485,7 +499,7 @@ def build_status(name):
     return {'status':status,'log':chunk[-14000:]}
 
 def rcon_ready(server_id):
-    if server_id=='neoforge':return True
+    if server_id=='neoforge':return legacy_neoforge_available()
     service_name(server_id)
     path=RCON_CONFIG_DIR/(server_id+'.conf')
     return path.is_file()
@@ -591,7 +605,7 @@ def switch_server(target):
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         if state('minecraft-backup.service') in ('active','activating','deactivating'):
             raise RuntimeError('Minecraft manual backup is in progress. Switch cancelled.')
-        ids=['neoforge',*sorted(registry())]
+        ids=known_server_ids()
         # Refuse switches if the target or another instance is in an indeterminate state.
         for sid in ids:
             st=state(service_name(sid))
@@ -1584,7 +1598,7 @@ def main(args):
         return save_config(a[0],a[1],raw.decode('utf-8'))
     if op=='file-upload' and len(a)==3:return upload_file(a[0],a[1],a[2])
     if op=='list' and len(a)==0:
-        return [{**info(i),'state':state(service_name(i)),'rcon':rcon_ready(i)} for i in ['neoforge',*sorted(registry())]]
+        return [{**info(i),'state':state(service_name(i)),'rcon':rcon_ready(i)} for i in known_server_ids()]
     if op=='player-activity' and len(a)==1:return player_activity(a[0])
     if op=='logs' and len(a)==1:
         unit=service_name(a[0]);return run(['journalctl','-u',unit,'-n','80','--no-pager','--output=short-iso'],timeout=15,check=False)
