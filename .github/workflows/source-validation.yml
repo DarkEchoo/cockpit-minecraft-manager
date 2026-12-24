@@ -24,6 +24,8 @@ jobs:
                   ast.parse(f.read_text(encoding='utf-8'), filename=str(f))
           print(f'Parsed {len(files)} helper entries')
           PY
+      - name: Run portable admin AIO tests
+        run: python3 tests/test_admin_aio.py
       - name: Parse JavaScript without executing it
         run: |
           find cockpit addons/backup-manager/cockpit -type f -name '*.js' -print0 |
@@ -68,6 +70,9 @@ jobs:
           sudo bash install.sh --apply
           test -f /usr/local/share/cockpit/minecraft-manager/manifest.json
           test -x /usr/local/libexec/cockpit-minecraft-helper
+          test -x /usr/local/libexec/cockpit-minecraft-admin-aio
+          test -f /usr/local/share/cockpit/minecraft-manager/admin-aio-public.js
+          test -f /usr/local/share/cockpit/minecraft-manager/minecraft-ambient-theme.css
           test "$(sudo stat -c '%a' /etc/cockpit-minecraft/servers.json)" = 640
           test "$(sudo stat -c '%U' /opt/minecraft/managed)" = minecraft
           sudo python3 - <<'PY'
