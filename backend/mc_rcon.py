@@ -73,7 +73,8 @@ def command(config_path, server_id, command_text, timeout=5):
         for i in range(16):
             try:
                 request_id, kind, data = _packet(sock)
-            except socket.timeout:
+            except (socket.timeout, ConnectionError):
+                # Some RCON servers close immediately after the last response.
                 if parts:
                     break
                 raise
