@@ -94,6 +94,18 @@ class PortableAioTests(unittest.TestCase):
         report=aio.plugin_report(self.root)
         self.assertEqual(len(report['items']),2)
         self.assertTrue(any('Duplicate plugin ID' in x for x in report['warnings']))
+    def test_jar_update_fails_closed_without_verified_restic(self):
+        (self.root/'server.jar').write_bytes(b'MOCK-SERVER-JAR')
+        data=self.core.registry()['test-one']
+        # This stub has no Restic repository configuration; preflight must deny.
+        result=aio.jar_preflight(self.core,'test-one',self.root,data)
+        self.assertFalse(result['ready'])
+        self.assertTrue(any('Restic' in issue for issue in result['problems']))
+        with self.assertRaises(ValueError):
+            aio.jar_update(self.core,'test-one',self.root,data,'not-a-sha')
+        with self.assertRaises(ValueError):
+            aio.jar_rollback(self.core,'test-one',self.root,data,'../evil.jar','0'*64)
+
     def test_no_legacy_or_unknown_server(self):
         with self.assertRaises(ValueError):
             aio.selected(self.core,'neoforge')
