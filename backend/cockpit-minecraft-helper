@@ -589,7 +589,8 @@ def rcon_command(server_id,cmd):
         return run(['/usr/bin/rconclt','-c','/etc/minecraft-backup/rcon.conf','-t','5','neoforge',cmd],timeout=12)
     conf=RCON_CONFIG_DIR/(server_id+'.conf')
     if not conf.exists():raise RuntimeError('RCON not configured. Stop server and click Enable RCON.')
-    return run(['/usr/bin/rconclt','-c',str(conf),'-t','5',server_id,cmd],timeout=12)
+    from mc_rcon import command as local_rcon_command
+    return local_rcon_command(conf,server_id,cmd,timeout=5)
 
 def broadcast_announcement(server_id, message):
     # No arbitrary command input: only a single fixed say command.
