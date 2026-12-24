@@ -1,0 +1,44 @@
+name: Source validation
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell parsing
+        run: |
+          bash -n install.sh
+          bash -n tools/release-preflight.sh
+          bash -n addons/backup-manager/install.sh
+      - name: Parse Python helpers without executing them
+        run: |
+          python3 - <<'PY'
+          import ast, pathlib
+          files=list(pathlib.Path('backend').glob('*')) + list(pathlib.Path('addons/backup-manager/helpers').glob('*'))
+          for f in files:
+              if f.is_file():
+                  ast.parse(f.read_text(encoding='utf-8'), filename=str(f))
+          print(f'Parsed {len(files)} helper entries')
+          PY
+      - name: Parse JavaScript without executing it
+        run: |
+          find cockpit addons/backup-manager/cockpit -type f -name '*.js' -print0 |
+            xargs -0 -r -n1 node --check
+      - name: Validate manifests and linked UI assets
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          p=pathlib.Path('cockpit/minecraft-manager')
+          manifest=json.loads((p/'manifest.json').read_text())
+          assert 'minecraft' in manifest.get('tools',{})
+          assert (p/manifest['tools']['minecraft']['path']).is_file()
+          html=(p/'index.html').read_text()
+          for f in p.glob('*.js'):
+              if f.name in {'app.js','ui.js','announcer-ui.js'}:
+                  assert f.name in html, f'Missing script link: {f.name}'
+          print('Manifest and core script references verified')
+          PY
