@@ -66,7 +66,7 @@ After UFW is active, use **Create server** in Cockpit, accept the Minecraft EULA
 
 Backups are **not** automatically configured. Set up a separate Restic repository and its password file for each host; never commit passwords or backup data. Test restoring a disposable world before trusting recovery.
 
-Minecraft Java normally uses TCP 25565; Cockpit HTTPS commonly uses TCP 9090. Keep the **Cockpit port private**. Friends can connect to the Minecraft port if routing and firewalls are configured appropriately, but they do not need administrative access to Cockpit to play.
+A domain name is **not required**. The first managed Minecraft server can use Java's default TCP port **25565** when no other service or proxy has reserved it. If it is in use, choose a different available port in the creation screen. Minecraft Java normally uses TCP 25565; Cockpit HTTPS commonly uses TCP 9090. Keep the **Cockpit port private**. Friends can connect to the Minecraft port if routing and firewalls are configured appropriately, but they do not need administrative access to Cockpit to play.
 
 ## For the owner of an existing Cockpit Manager
 
