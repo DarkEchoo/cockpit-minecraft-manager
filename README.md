@@ -7,6 +7,10 @@ A self-hosted Minecraft server-management interface for [Cockpit](https://cockpi
 
 > **Fresh-host bootstrap preview:** A guarded `install.sh --check|--apply` workflow is available on the development branch. It installs only onto a new host and is **not a complete tested release**. See [family installation instructions](docs/FAMILY_INSTALL.md) and the [public-release checklist](docs/SHAREABLE_RELEASE_GATES.md). Existing installations must not use the bootstrap.
 
+## Admin AIO (portable preview)
+
+The current development branch adds a server-scoped Admin AIO for moderation, per-server LuckPerms and TAB ordering, NovaAC inspection, plugin checks, player history, and protected same-version Paper/Purpur JAR maintenance. The optional animated theme supports a host-supplied image. See [Public Admin AIO](docs/PUBLIC_AIO.md) for plugin prerequisites, backup safeguards, and known limitations. This is not yet a fully security-audited public release.
+
 ## Current functionality in the uploaded snapshot
 
 - Browse and control independent managed Minecraft servers.

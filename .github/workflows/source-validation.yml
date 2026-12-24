@@ -24,6 +24,8 @@ jobs:
                   ast.parse(f.read_text(encoding='utf-8'), filename=str(f))
           print(f'Parsed {len(files)} helper entries')
           PY
+      - name: Run portable admin AIO tests
+        run: python3 tests/test_admin_aio.py
       - name: Parse JavaScript without executing it
         run: |
           find cockpit addons/backup-manager/cockpit -type f -name '*.js' -print0 |
@@ -43,10 +45,26 @@ jobs:
           print('Manifest and core script references verified')
           PY
 
+  bridge-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile optional LuckPerms bridge from source
+        run: |
+          cd addons/luckperms-bridge
+          mvn -B --no-transfer-progress package
+          test -s target/cockpit-luckperms-bridge-1.1.0.jar
+
   clean-host-install:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install OS prerequisites on ephemeral runner
         run: |
           sudo apt-get update -qq
@@ -68,6 +86,9 @@ jobs:
           sudo bash install.sh --apply
           test -f /usr/local/share/cockpit/minecraft-manager/manifest.json
           test -x /usr/local/libexec/cockpit-minecraft-helper
+          test -x /usr/local/libexec/cockpit-minecraft-admin-aio
+          test -f /usr/local/share/cockpit/minecraft-manager/admin-aio-public.js
+          test -f /usr/local/share/cockpit/minecraft-manager/minecraft-ambient-theme.css
           test "$(sudo stat -c '%a' /etc/cockpit-minecraft/servers.json)" = 640
           test "$(sudo stat -c '%U' /opt/minecraft/managed)" = minecraft
           sudo python3 - <<'PY'
@@ -145,3 +166,21 @@ jobs:
           PY
           sudo systemctl stop mc-managed-family-smoke.service
           test "$(systemctl is-active mc-managed-family-smoke.service 2>/dev/null || :)" = inactive
+
+      - name: Test exact-baseline AIO upgrade and rollback on disposable host
+        run: |
+          BASE=4c09d0cc67249aaf1478d76658c551bd95443771
+          git show "$BASE:cockpit/minecraft-manager/index.html" > /tmp/mc-baseline-index.html
+          sudo install -o root -g root -m 0644 /tmp/mc-baseline-index.html /usr/local/share/cockpit/minecraft-manager/index.html
+          sudo rm -f /usr/local/share/cockpit/minecraft-manager/admin-aio-public.js
+          sudo rm -f /usr/local/share/cockpit/minecraft-manager/minecraft-ambient-theme.css
+          sudo rm -f /usr/local/libexec/cockpit-minecraft-admin-aio
+          bash upgrade-aio.sh --check
+          sudo bash upgrade-aio.sh --apply
+          test -f /usr/local/share/cockpit/minecraft-manager/admin-aio-public.js
+          test -x /usr/local/libexec/cockpit-minecraft-admin-aio
+          LATEST=$(sudo find /var/backups -maxdepth 1 -type d -name 'cockpit-admin-aio-*' -print | sort | tail -1)
+          test -n "$LATEST"
+          sudo bash upgrade-aio.sh --rollback "$LATEST"
+          cmp -s /tmp/mc-baseline-index.html /usr/local/share/cockpit/minecraft-manager/index.html
+          test ! -e /usr/local/libexec/cockpit-minecraft-admin-aio
