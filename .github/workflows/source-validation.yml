@@ -42,3 +42,45 @@ jobs:
                   assert f.name in html, f'Missing script link: {f.name}'
           print('Manifest and core script references verified')
           PY
+
+  clean-host-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OS prerequisites on ephemeral runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cockpit python3 default-jre-headless
+      - name: Check without mutations
+        run: |
+          bash install.sh --check
+          test ! -e /etc/cockpit-minecraft/servers.json
+          test ! -e /usr/local/share/cockpit/minecraft-manager
+      - name: Install isolated preview
+        run: |
+          sudo bash install.sh --apply
+          test -f /usr/local/share/cockpit/minecraft-manager/manifest.json
+          test -x /usr/local/libexec/cockpit-minecraft-helper
+          test "$(stat -c '%a' /etc/cockpit-minecraft/servers.json)" = 640
+          test "$(stat -c '%U' /opt/minecraft/managed)" = minecraft
+          python3 - <<'PY'
+          import json
+          with open('/etc/cockpit-minecraft/servers.json') as stream:
+              assert json.load(stream)=={}, 'New host must have an empty registry'
+          PY
+      - name: Smoke-test fresh helper and existing-file protection
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          cmd=['sudo','/usr/local/libexec/cockpit-minecraft-helper']
+          r=subprocess.run(cmd+['list'],capture_output=True,text=True,check=True)
+          payload=json.loads(r.stdout)
+          assert payload['ok'] is True, payload
+          assert payload['data']==[], 'New host unexpectedly has an existing server'
+          print('Empty server list confirmed')
+          PY
+          if sudo bash install.sh --apply >/tmp/second-install.out 2>&1; then
+            echo "ERROR: installer overwrote a previous installation"; exit 1
+          fi
+          grep -q "Existing installation/configuration detected" /tmp/second-install.out
+          test ! -e /etc/systemd/system/mc-managed-.service
