@@ -2,7 +2,7 @@
 
 A self-hosted Minecraft server-management interface for [Cockpit](https://cockpit-project.org/) on Linux, under active development.
 
-> **Development snapshot — not a ready-to-install release.** The source here is a sanitized snapshot of the existing manager. Some advanced features call additional local helper programs that are **not included**, and the code assumes Linux services and backup configuration exist. Do not run it on an unprotected production server without reviewing the code and dependencies.
+> **Developer preview — core tested on a fresh Ubuntu runner, not a production-certified release.** The bootstrap installs the sanitized manager, and CI has verified Vanilla server creation, start, local RCON console, and stop. Advanced/optional features still require extra helpers or host-specific setup. Do not expose Cockpit to the public internet or run the preview on a production server without reviewing its security and dependencies.
 
 
 > **Fresh-host bootstrap preview:** A guarded `install.sh --check|--apply` workflow is available on the development branch. It installs only onto a new host and is **not a complete tested release**. See [family installation instructions](docs/FAMILY_INSTALL.md) and the [public-release checklist](docs/SHAREABLE_RELEASE_GATES.md). Existing installations must not use the bootstrap.
@@ -32,7 +32,7 @@ A self-hosted Minecraft server-management interface for [Cockpit](https://cockpi
 
 ## Installation
 
-A guarded **fresh-host bootstrap** is available as a developer preview: `bash install.sh --check` checks dependencies and collisions without changing anything. `sudo bash install.sh --apply` provisions only on a new machine after an explicit review. It does not configure or start a Minecraft server, and it is not an in-place upgrade. Optional features still depend on external helpers, systemd units and host configuration. See [docs/FAMILY_INSTALL.md](docs/FAMILY_INSTALL.md). Test on a disposable Linux VM first.
+A guarded **fresh-host bootstrap** is available as a developer preview. On Ubuntu, install Cockpit, Python 3, Git, a suitable Java runtime, and UFW; permit your actual SSH/Cockpit access before enabling the firewall. Then run `bash install.sh --check` to verify prerequisites and collisions without changing anything. `sudo bash install.sh --apply` provisions only on a new machine after an explicit review. It does not configure or start a Minecraft server, and it is not an in-place upgrade. Optional features still depend on external helpers, systemd units and host configuration. See [docs/FAMILY_INSTALL.md](docs/FAMILY_INSTALL.md). Test on a disposable Linux VM first.
 
 ## Security and privacy
 
