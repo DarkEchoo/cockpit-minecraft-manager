@@ -407,6 +407,172 @@ def update_readiness(data):
     return result
 
 
+
+# Explicit same-Minecraft-version Paper/Purpur maintenance. This deliberately
+# does not upgrade world versions or restart Minecraft after changing a JAR.
+def _jar_paths(core, server, root, data):
+    kind, version = data.get('type'), data.get('version')
+    if kind not in ('paper','purpur') or not isinstance(version, str) or not VERSION.fullmatch(version):
+        raise ValueError('Only managed Paper/Purpur servers are eligible')
+    jar = root / 'server.jar'
+    history_dir = root / '.cockpit-jar-history'
+    if jar.is_symlink() or not jar.is_file() or history_dir.is_symlink():
+        raise ValueError('Unsafe or missing server.jar / history directory')
+    if jar.stat().st_size > 300 * 1024 * 1024:
+        raise ValueError('Unexpectedly large server.jar')
+    return jar, history_dir, kind, version
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda:stream.read(1024*1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _jar_list(history_dir):
+    items = []
+    if not history_dir.is_dir():
+        return items
+    for p in sorted(history_dir.glob('*.json'), reverse=True)[:30]:
+        if p.is_symlink() or not p.is_file() or p.stat().st_size > 10000:
+            continue
+        try:
+            info = json.loads(p.read_text())
+        except (ValueError, OSError):
+            continue
+        if not isinstance(info, dict) or not re.fullmatch(r'[a-f0-9]{64}',str(info.get('sha256',''))):
+            continue
+        items.append({'id':p.stem, 'sha256':info['sha256'], 'time':str(info.get('time',''))[:48]})
+    return items[:12]
+
+
+def jar_preflight(core, server, root, data):
+    jar, history_dir, kind, version = _jar_paths(core, server, root, data)
+    state = core.state(core.service_name(server))
+    problems = []
+    if state != 'inactive':
+        problems.append('Stop the server before installing or rolling back its JAR.')
+    free = shutil.disk_usage(root).free
+    if free < 1024**3:
+        problems.append('At least 1 GiB free disk space is required.')
+    try:
+        repo = core.repo_for(server)
+        core.run(['restic','--repo',repo,'--password-file',core.KEY,'snapshots','--json'],timeout=90)
+    except Exception as exc:
+        problems.append('Restic backup repository unavailable: '+str(exc)[:150])
+    return {'server':server,'type':kind,'minecraft_version':version,
+            'state':state,'ready':not problems,'problems':problems,
+            'server_jar_sha256':_sha256(jar),'free_bytes':free,
+            'history':_jar_list(history_dir),
+            'note':'Only the current Minecraft version is eligible. JAR rollback does NOT restore worlds, plugin data, or configs.'}
+
+
+def _snapshot_stopped(core, server, root):
+    if core.state(core.service_name(server)) != 'inactive':
+        raise ValueError('Server must remain fully stopped during backup')
+    repo = core.repo_for(server)
+    previous = {s['id'] for s in core.snapshot_objects(server)}
+    output = core.run(['restic','--repo',repo,'--password-file',core.KEY,
+                       'backup',str(root),'--tag','cockpit-minecraft',
+                       '--tag','mc-server-'+server,'--tag','pre-jar-update'],timeout=1800)
+    snapshots = core.snapshot_objects(server)
+    new = [s for s in snapshots if s['id'] not in previous]
+    if not new:
+        raise RuntimeError('Restic did not show a fresh verified snapshot; JAR left unchanged')
+    return {'snapshot_id':new[-1]['id'],'summary':output[-600:]}
+
+
+def _lockfile():
+    return Path('/run/lock/cockpit-minecraft-switch.lock')
+
+
+def jar_update(core, server, root, data, expected_sha):
+    if not re.fullmatch(r'[a-f0-9]{64}', expected_sha or ''):
+        raise ValueError('Invalid current JAR SHA-256')
+    with _lockfile().open('a+') as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        preflight = jar_preflight(core, server, root, data)
+        if not preflight['ready']:
+            raise ValueError('; '.join(preflight['problems']))
+        if preflight['server_jar_sha256'] != expected_sha:
+            raise ValueError('Current JAR changed since preflight')
+        jar, history_dir, kind, version = _jar_paths(core, server, root, data)
+        vendor_url, vendor_sha = core.distribution_release(kind,version)
+        stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+        staged = root / ('.cockpit-new-jar-'+stamp+'.tmp')
+        try:
+            core.download_vendor_jar(vendor_url,staged,vendor_sha)
+            new_sha = _sha256(staged)
+            if new_sha == expected_sha:
+                return {'status':'already-current','sha256':new_sha}
+            full_backup = _snapshot_stopped(core, server, root)
+            if core.state(core.service_name(server)) != 'inactive' or _sha256(jar) != expected_sha:
+                raise ValueError('Server or JAR changed during backup')
+            history_dir.mkdir(mode=0o750,exist_ok=True)
+            if history_dir.is_symlink():
+                raise ValueError('Unsafe rollback directory')
+            backup = history_dir / (stamp+'-'+expected_sha+'.jar')
+            shutil.copy2(jar,backup)
+            if _sha256(backup) != expected_sha:
+                raise RuntimeError('Previous JAR checksum mismatch; no update applied')
+            st = jar.stat()
+            os.chown(staged,st.st_uid,st.st_gid)
+            os.chmod(staged,st.st_mode & 0o777)
+            os.replace(staged,jar)
+            metadata = {'server':server,'minecraft_version':version,'sha256':expected_sha,
+                        'new_sha256':new_sha,'time':stamp,
+                        'restic_snapshot_id':full_backup['snapshot_id']}
+            meta_path = history_dir / (backup.stem+'.json')
+            meta_path.write_text(json.dumps(metadata,indent=2)+'\n')
+            os.chmod(meta_path,0o640)
+            audit_entry(server,'jar-update','(server)','jar-replaced',new_sha)
+            return {'status':'updated','old_sha256':expected_sha,'new_sha256':new_sha,
+                    'rollback_id':backup.stem,'restic_snapshot_id':full_backup['snapshot_id'],
+                    'note':'The server remains stopped. Start and test it manually. Rollback restores the JAR only.'}
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def jar_rollback(core, server, root, data, rollback_id, expected_sha):
+    if not re.fullmatch(r'[0-9]{8}T[0-9]{12}Z-[a-f0-9]{64}', rollback_id or ''):
+        raise ValueError('Invalid rollback ID')
+    if not re.fullmatch(r'[a-f0-9]{64}', expected_sha or ''):
+        raise ValueError('Invalid expected current JAR hash')
+    with _lockfile().open('a+') as lock:
+        fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+        preflight = jar_preflight(core,server,root,data)
+        if not preflight['ready']:
+            raise ValueError('; '.join(preflight['problems']))
+        jar,history_dir,_,_ = _jar_paths(core,server,root,data)
+        previous = history_dir/(rollback_id+'.jar')
+        desired_sha = rollback_id.rsplit('-',1)[1]
+        if previous.is_symlink() or not previous.is_file():
+            raise ValueError('Selected previous JAR does not exist')
+        if _sha256(jar)!=expected_sha or _sha256(previous)!=desired_sha:
+            raise ValueError('Current or previous JAR hash differs from the selected preflight')
+        backup = _snapshot_stopped(core,server,root)
+        stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+        staged = root / ('.cockpit-rollback-'+stamp+'.tmp')
+        try:
+            shutil.copy2(previous,staged)
+            st=jar.stat()
+            os.chown(staged,st.st_uid,st.st_gid)
+            os.chmod(staged,st.st_mode & 0o777)
+            if _sha256(staged)!=desired_sha:
+                raise ValueError('Staged rollback JAR hash mismatch')
+            if core.state(core.service_name(server))!='inactive':
+                raise ValueError('Server state changed during restore')
+            os.replace(staged,jar)
+            audit_entry(server,'jar-rollback','(server)','jar-restored',desired_sha)
+            return {'status':'rolled-back','sha256':desired_sha,
+                    'restic_snapshot_id':backup['snapshot_id'],
+                    'note':'Only server.jar was restored. World/plugin data was not rolled back. Server is stopped.'}
+        finally:
+            staged.unlink(missing_ok=True)
+
+
 def main(args):
     if len(args) < 2:
         raise ValueError('Expected operation and server ID')
@@ -425,6 +591,12 @@ def main(args):
         return novaac_events(root)
     if op == 'updates' and not rest:
         return update_readiness(data)
+    if op == 'jar-preflight' and not rest:
+        return jar_preflight(core,server,root,data)
+    if op == 'jar-update' and len(rest) == 1:
+        return jar_update(core,server,root,data,rest[0])
+    if op == 'jar-rollback' and len(rest) == 2:
+        return jar_rollback(core,server,root,data,rest[0],rest[1])
     if op == 'moderate' and 2 <= len(rest) <= 4:
         return staff_command(core, server, root, *(rest + ['','',''])[:4])
     if op == 'rank' and len(rest) == 3:
