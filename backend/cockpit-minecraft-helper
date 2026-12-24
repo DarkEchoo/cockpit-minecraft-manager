@@ -231,7 +231,7 @@ def public_json(url, hostname):
     """Read bounded JSON from a fixed vendor hostname, with no cross-host redirects."""
     from urllib.parse import urlparse
     if urlparse(url).scheme!='https' or urlparse(url).hostname!=hostname:raise ValueError('Unexpected metadata host')
-    req=urllib.request.Request(url,headers={'User-Agent':'JesseHomelabCockpit/2.0 (https://github.com/PaperMC/Paper)'})
+    req=urllib.request.Request(url,headers={'User-Agent':'CockpitMinecraftManager/1.0 (https://github.com/DarkEchoo/cockpit-minecraft-manager)'})
     with urllib.request.urlopen(req,timeout=25) as response:
         if urlparse(response.url).hostname!=hostname:raise ValueError('Unexpected metadata redirect')
         raw=response.read(2_000_001)
@@ -265,7 +265,7 @@ def download_vendor_jar(url,target,sha256=None):
     from urllib.parse import urlparse
     permitted={'fill.papermc.io','api.purpurmc.org'}
     if urlparse(url).hostname not in permitted or urlparse(url).scheme!='https':raise ValueError('Unknown download host')
-    req=urllib.request.Request(url,headers={'User-Agent':'JesseHomelabCockpit/2.0 (https://github.com/PaperMC/Paper)'})
+    req=urllib.request.Request(url,headers={'User-Agent':'CockpitMinecraftManager/1.0 (https://github.com/DarkEchoo/cockpit-minecraft-manager)'})
     with urllib.request.urlopen(req,timeout=90) as response:
         # Purpur may redirect to a file CDN. Permit only HTTPS, not HTTP.
         if urlparse(response.url).scheme!='https':raise ValueError('Unsafe download redirect')
