@@ -53,9 +53,16 @@ def selected(core, server_id):
 
 
 def plugin_path(root, rel):
-    path = root / 'plugins' / rel
-    if any(p.is_symlink() for p in (root / 'plugins', path)):
-        raise ValueError('Plugin data contains symlinks')
+    pieces = Path(rel).parts
+    if not pieces or '..' in pieces or Path(rel).is_absolute():
+        raise ValueError('Invalid plugin data path')
+    path = root / 'plugins'
+    if path.is_symlink():
+        raise ValueError('Plugin directory cannot be a symlink')
+    for part in pieces:
+        path = path / part
+        if path.is_symlink():
+            raise ValueError('Plugin data path contains a symlink')
     return path
 
 
