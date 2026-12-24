@@ -10,7 +10,12 @@ def run(*cmd):
     return r.stdout.strip()
 def servers():
     d=json.loads(REG.read_text()) if REG.exists() else {}
-    items={'neoforge':{'port':25565,'unit':'minecraft-26.service','label':'NeoForge'}}
+    items={}
+    # Legacy server exists only on hosts that have the service installed.
+    loaded=subprocess.run(['systemctl','show','minecraft-26.service','--property=LoadState','--value'],
+                          capture_output=True,text=True,timeout=5).stdout.strip()
+    if loaded=='loaded' and pathlib.Path('/opt/minecraft/server').is_dir():
+        items['neoforge']={'port':25565,'unit':'minecraft-26.service','label':'NeoForge'}
     for name,entry in d.items():
         if not re.fullmatch(r'[a-z][a-z0-9-]{1,34}',name):continue
         port=entry.get('port')
@@ -27,13 +32,18 @@ def status():
     d=json.loads(CFG.read_text()) if CFG.exists() else {}
     return {'mode':d.get('mode','unconfigured'),'selected':d.get('selected'), 'port':d.get('port'),
         'proxy_active':active(UNIT),'port_25565_listener':owner(), 'servers':servers(),
-        'warning':'TCP forwarding hides original client IP from backend Minecraft; Java Edition only.'}
+        'warning':'TCP forwarding hides original client IP from backend Minecraft; Java Edition only. A separate proxy service is required for non-25565 managed servers.'}
 def configure(id):
     options=servers()
     if id not in options:raise ValueError('Unknown server selection')
     target=options[id]
     p=target['port']
     if not active(target['unit']):raise ValueError('Start the chosen Minecraft server first, then select default port routing')
+    if p!=25565:
+        loaded=subprocess.run(['systemctl','show',UNIT,'--property=LoadState','--value'],
+                              capture_output=True,text=True,timeout=5).stdout.strip()
+        if loaded!='loaded':
+            raise ValueError('Default-port proxy service is not installed on this host. Use the selected server port directly; no change made.')
     if p!=25565 and owner() and not active(UNIT):
         raise ValueError('Port 25565 is occupied. Stop the existing 25565 server through Cockpit first. Nothing changed.')
     old=CFG.read_bytes() if CFG.exists() else None
