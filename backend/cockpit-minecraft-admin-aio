@@ -378,6 +378,22 @@ def profiles(root, server, query):
             'identity_note':'UUIDs are from this server usercache. Past username-only records are NOT verified to belong to the same UUID.'}
 
 
+def public_ip_lookup():
+    """Opt-in outbound public IP; does not imply router inbound reachability."""
+    import ipaddress
+    req = urllib.request.Request('https://api.ipify.org?format=json',
+                                 headers={'User-Agent':'CockpitMinecraftManager/portable'})
+    with urllib.request.urlopen(req,timeout=8) as response:
+        from urllib.parse import urlparse
+        if urlparse(response.url).hostname!='api.ipify.org':
+            raise ValueError('Unexpected IP lookup redirect')
+        payload=response.read(200)
+    result=json.loads(payload)
+    ip=str(ipaddress.ip_address(result['ip']))
+    return {'outbound_public_ip':ip,
+            'note':'Outbound internet address only. Router port forwarding, CGNAT, and firewall rules may prevent inbound Minecraft connections.'}
+
+
 def update_readiness(data):
     kind, version = data.get('type'), str(data.get('version',''))
     result = {'kind':kind, 'minecraft_version':version, 'build':None,
@@ -583,6 +599,8 @@ def main(args):
     root, data = selected(core, server)
     if op == 'overview' and not rest:
         return server_status(core, server, root, data)
+    if op == 'public-ip' and not rest:
+        return public_ip_lookup()
     if op == 'history' and len(rest) <= 2:
         return history(server, rest[0] if rest else '', rest[1] if len(rest) > 1 else 'all')
     if op == 'profiles' and len(rest) <= 1:
