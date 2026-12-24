@@ -42,3 +42,20 @@ The image is optional; a gradient remains in its absence. Animation respects red
 Only trusted Linux administrators should use the AIO. The helper validates registered server IDs, only reads bounded paths, and requires explicit confirmation for risky operations. Nevertheless, a full independent security review and a clean virtual-machine test of each plugin integration and Restic restore are still required before a production-grade release.
 
 The repository has no open-source LICENSE yet. The owner must select redistribution terms before advertising reusable open-source rights. Never commit world files, player connection IPs, API credentials, Restic secrets, or plugin jars.
+
+## Upgrade from the earlier portable public preview
+
+Only for an **unchanged** installation originally deployed from public commit 4c09d0c: clone the full repository history, check out this reviewed branch, and run:
+
+    bash upgrade-aio.sh --check
+    sudo bash upgrade-aio.sh --apply
+
+This refuses customized installations (including the original maintainer's live Cockpit). It backs up the earlier HTML and prints a guarded rollback command. Never bypass a safety stop.
+
+## Optional LuckPerms bridge source
+
+The source is in addons/luckperms-bridge. Build with Maven, review the plugin before installing its JAR on each selected Paper/Purpur server. This plugin intentionally exports only loaded LuckPerms accounts; it does not copy permission databases.
+
+## Public IP lookup
+
+The Admin AIO public-IP button calls api.ipify.org only when clicked. The value is the server host's outbound Internet address; it does not verify that TCP port 25565 is reachable, nor disclose any player's real geographical location.
