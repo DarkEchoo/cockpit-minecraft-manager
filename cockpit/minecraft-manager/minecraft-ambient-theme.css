@@ -1,0 +1,49 @@
+/* Optional Minecraft-inspired backdrop, additive and readable in Cockpit.
+   A GIF named minecraft-valley.gif may be supplied by each host administrator.
+   No third-party artwork is bundled or redistributed. */
+:root { color-scheme: dark; }
+html { min-height: 100%; background: #102734; }
+body { isolation: isolate; position: relative; background: transparent !important; }
+body::before, body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none;
+}
+body::before {
+  z-index: -2;
+  background: linear-gradient(140deg,#14351f 0%,#2b5a72 49%,#08213a 100%);
+  background-image: url("minecraft-valley.gif"), linear-gradient(140deg,#14351f,#2b5a72,#08213a);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  transform: scale(1.07);
+  animation: valley-drift 42s ease-in-out infinite alternate;
+}
+body::after {
+  z-index: -1;
+  background: linear-gradient(180deg,rgba(6,16,25,.76),rgba(5,14,24,.60) 45%,rgba(6,16,25,.82));
+}
+@keyframes valley-drift {
+  from { transform: scale(1.07) translate3d(-.5%,0,0); }
+  to { transform: scale(1.11) translate3d(.5%,-.5%,0); }
+}
+.shell { position:relative; z-index:0; }
+.hero, .tabs { background:rgba(12,27,39,.94); }
+.panel, .sub-panel, .server-summary, .notice {
+  background:rgba(15,29,40,.96);
+  color:#f1f7fb;
+  border-color:rgba(154,188,215,.42);
+}
+.hint, .small, .summary-label { color:#cad7e3; }
+.output, #logs { background:#101c28; color:#e3f5ef; }
+input:not([type=checkbox]), select, textarea {
+  background:#152533; color:#f1f7fb; border-color:#718d9f;
+}
+input::placeholder, textarea::placeholder { color:#bdcbd5; opacity:1; }
+.btn:not(:disabled):focus-visible, .tab:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid #b4e5ff; outline-offset:2px;
+}
+@media(prefers-reduced-motion:reduce) {
+  body::before { animation:none; transform:none; }
+}
+@media(max-width:760px) {
+  .panel, .sub-panel { background:rgba(12,25,36,.98); }
+}
