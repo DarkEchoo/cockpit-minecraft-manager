@@ -8,6 +8,7 @@
  let loadedServer = null;
  let rankSnapshot = null;
  let exportRows = [];
+ let jarPreflight = null;
  let working = false;
  const show = (id, value) => { $(id).textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2); };
  const selected = () => $('server').value;
@@ -35,6 +36,11 @@
  }
  function reset() {
    loadedServer = null; rankSnapshot = null; exportRows = [];
+   jarPreflight = null;
+   $('aio-jar-update').disabled=true; $('aio-jar-rollback').disabled=true;
+   $('aio-jar-rollback-select').disabled=true;
+   $('aio-jar-rollback-select').replaceChildren(new Option('Run preflight first',''));
+   show('aio-jar-output','Select a stopped Paper or Purpur server, then run preflight.');
    $('aio-history-export').disabled = true;
    $('aio-rank-save').disabled = true; $('aio-tab-order').disabled = true;
    $('aio-tab-save').disabled = true; $('aio-tab-order').value = '';
@@ -139,5 +145,50 @@
  $('aio-release-load').addEventListener('click',()=>run('aio-release-result',()=>{
    return call('updates',requireServer());
  }));
+ $('aio-jar-preflight').addEventListener('click',async()=>{
+   const server=requireServer();
+   jarPreflight=null;
+   $('aio-jar-update').disabled=true;
+   $('aio-jar-rollback').disabled=true;
+   await run('aio-jar-output',async()=>{
+     const data=await call('jar-preflight',server);
+     if(selected()!==server)return 'Selected server changed; run preflight again.';
+     jarPreflight=data;
+     $('aio-jar-update').disabled=!data.ready;
+     const select=$('aio-jar-rollback-select');
+     select.replaceChildren(new Option('Select previous JAR',''));
+     for(const item of data.history||[]){
+       const option=new Option(item.time+' | '+item.sha256.slice(0,12),item.id);
+       select.append(option);
+     }
+     select.disabled=!data.ready || !(data.history||[]).length;
+     return data;
+   });
+ });
+ $('aio-jar-rollback-select').addEventListener('change',()=>{
+   $('aio-jar-rollback').disabled=!jarPreflight?.ready || !$('aio-jar-rollback-select').value ||
+      jarPreflight.server!==selected();
+ });
+ $('aio-jar-update').addEventListener('click',async()=>{
+   const server=requireServer();
+   if(!jarPreflight?.ready||jarPreflight.server!==server)throw Error('Run preflight first.');
+   const expected=jarPreflight.server_jar_sha256,version=jarPreflight.minecraft_version;
+   if(!confirm('Update '+server+' to the latest official '+jarPreflight.type+' build for Minecraft '+version+'?\n\nA fresh full Restic snapshot is required. Server must remain stopped. World rollback is NOT included.'))return;
+   jarPreflight=null;$('aio-jar-update').disabled=true;$('aio-jar-rollback').disabled=true;
+   await run('aio-jar-output',async()=>{
+     const data=await call('jar-update',server,expected);
+     return {result:data,next:'Run preflight again; start and test server manually.'};
+   });
+ });
+ $('aio-jar-rollback').addEventListener('click',async()=>{
+   const server=requireServer();
+   if(!jarPreflight?.ready||jarPreflight.server!==server)throw Error('Run preflight first.');
+   const previous=$('aio-jar-rollback-select').value;
+   if(!previous)return;
+   const expected=jarPreflight.server_jar_sha256;
+   if(!confirm('Restore a previous JAR for '+server+'?\n\nThis does NOT restore worlds or plugins. A new Restic snapshot is mandatory.'))return;
+   jarPreflight=null;$('aio-jar-update').disabled=true;$('aio-jar-rollback').disabled=true;
+   await run('aio-jar-output',()=>call('jar-rollback',server,previous,expected));
+ });
  reset();
 })();
