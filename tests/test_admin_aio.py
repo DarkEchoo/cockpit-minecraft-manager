@@ -80,6 +80,14 @@ class PortableAioTests(unittest.TestCase):
         self.assertEqual(len(list(p.glob('*.bak'))),1)
         with self.assertRaises(ValueError):
             aio.save_tab(self.core,'test-one',self.root,'owner,member,default')
+    def test_rejects_intermediate_plugin_symlink(self):
+        target=Path(self.temp.name)/'elsewhere'
+        target.mkdir()
+        (target/'config.yml').write_text('sorting-types: []')
+        (self.root/'plugins'/'TAB').symlink_to(target, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            aio.tab_order(self.root)
+
     def test_unsupported_integrations_disabled(self):
         overview=aio.server_status(self.core,'test-one',self.root,self.core.registry()['test-one'])
         self.assertEqual(overview['ranks']['groups'],[])
